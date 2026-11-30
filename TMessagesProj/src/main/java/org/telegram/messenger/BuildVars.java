@@ -43,10 +43,15 @@ public class BuildVars {
     public static boolean IS_BILLING_UNAVAILABLE = true;
 
     // works only on official app ids, disable on your forks
+<<<<<<< HEAD
     public static boolean SUPPORTS_PASSKEYS = false;
     // the second main tab: News, or Contacts as before them
 
     public static boolean SUPPORTS_FPNV = false;
+=======
+    public static boolean SUPPORTS_PASSKEYS = true;
+    public static boolean SUPPORTS_FPNV = true;
+>>>>>>> 5fc363df8fdccbe9bf636a4be1a958c2832f3cd5
 
     static {
         if (ApplicationLoader.applicationContext != null) {
