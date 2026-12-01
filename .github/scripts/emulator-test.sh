@@ -2,7 +2,9 @@
 # Smoke test on the Android emulator: the app starts with the key screen, after
 # the key (passed with a tgeshka://gateway link) the login flow loads, which
 # needs a working path to Telegram through the gateway. The network log of
-# tgnet must show only gateway connections.
+# tgnet must show only gateway connections. Then the app starts again with
+# every connection on the spare path (HTTP transport through the CDN, or the
+# gateway itself when the build has no CDN address).
 set -uo pipefail
 
 APK="$1"
@@ -48,6 +50,24 @@ sleep 15
 shot 4-login-dark
 adb shell cmd uimode night no > /dev/null 2>&1 || true
 
+# The spare path: the test switch cdn_test_url (not in the settings) sends every
+# connection through the HTTP transport at this address.
+CDN_TEST_URL="${TGESHKA_CDN_URL:-}"
+if [ -z "$CDN_TEST_URL" ] && [ -n "${TGESHKA_GATEWAY_URL:-}" ]; then
+    CDN_TEST_URL="https://$(echo "$TGESHKA_GATEWAY_URL" | sed -E 's#^wss://([^/]+).*#\1#')"
+fi
+CDN_PHASE=0
+if [ -n "$CDN_TEST_URL" ] && [ -n "${TGESHKA_TEST_TOKEN:-}" ]; then
+    CDN_PHASE=1
+    PREFS_FILE="/data/data/$PKG/shared_prefs/tgeshka_gateway.xml"
+    adb shell am force-stop "$PKG"
+    adb shell "sed -i 's#</map>#<string name=\"cdn_test_url\">$CDN_TEST_URL</string></map>#' $PREFS_FILE"
+    adb shell "chown $APP_UID:$APP_UID $PREFS_FILE" || true
+    adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null
+    sleep 40
+    shot 5-cdn
+fi
+
 LOGDIRS="/sdcard/Android/data/$PKG/files/logs /data/data/$PKG/cache/logs /data/data/$PKG/files/logs"
 adb shell "ls -la $LOGDIRS" > "$OUT/log-files.txt" 2>&1 || true
 adb shell "for d in $LOGDIRS; do cat \$d/*_net.txt; done" > "$OUT/net.txt" 2>/dev/null || true
@@ -82,6 +102,10 @@ EOF
     echo "connecting via gateway: $(grep -c 'connecting via gateway' "$OUT/all-logs.txt" || true)"
     echo "gateway errors: $(grep -c 'gateway: error' "$OUT/all-logs.txt" || true)"
     echo "direct connects (connecting via proxy / bad ipv4): $(grep -c 'connecting via proxy' "$OUT/all-logs.txt" || true)"
+    echo "spare path phase: $CDN_PHASE"
+    echo "connecting via CDN: $(grep -c 'connecting via CDN' "$OUT/all-logs.txt" || true)"
+    echo "HTTP transport opened: $(grep -c 'HTTP transport opened' "$OUT/all-logs.txt" || true)"
+    echo "HTTP transport failed: $(grep -c 'HTTP transport failed' "$OUT/all-logs.txt" || true)"
     echo "auth key / config: $(grep -c -i 'config\|auth key' "$OUT/all-logs.txt" || true)"
 } >> "$OUT/summary.txt"
 
@@ -100,11 +124,24 @@ if [ -n "${TGESHKA_GATEWAY_URL:-}" ]; then
     done
     sed -i "s/${GW_HOST}/gateway-host/g" "$OUT"/*.txt
 fi
+# Nor the CDN address.
+if [ -n "${TGESHKA_CDN_URL:-}" ]; then
+    CDN_HOST=$(echo "$TGESHKA_CDN_URL" | sed -E 's#^https://([^/:]+).*#\1#')
+    for ip in $(getent ahostsv4 "$CDN_HOST" | awk '{print $1}' | sort -u); do
+        sed -i "s/${ip}/cdn-ip/g" "$OUT"/*.txt
+    done
+    sed -i "s/${CDN_HOST}/cdn-host/g" "$OUT"/*.txt
+fi
 
 cat "$OUT/summary.txt"
 grep -h 'gateway' "$OUT/all-logs.txt" | head -40 || true
+grep -h 'TGeshka CDN' "$OUT/all-logs.txt" | head -40 || true
 
 if ! grep -q 'gateway WebSocket opened' "$OUT/all-logs.txt"; then
     echo "No gateway WebSocket was opened"
+    exit 1
+fi
+if [ "$CDN_PHASE" = 1 ] && ! grep -q 'HTTP transport opened' "$OUT/all-logs.txt"; then
+    echo "No HTTP transport session was opened on the spare path"
     exit 1
 fi

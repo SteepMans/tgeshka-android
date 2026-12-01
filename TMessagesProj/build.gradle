@@ -59,6 +59,8 @@ dependencies {
     implementation 'androidx.car.app:app:1.4.0'
     implementation 'androidx.car.app:app-projected:1.4.0'
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
+    // TGeshka: HTTP/2 for the spare path through the CDN (TGeshkaH2OkHttp).
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
     compileOnly 'org.checkerframework:checker-qual:2.5.2'
     compileOnly 'org.checkerframework:checker-compat-qual:2.5.0'
@@ -163,6 +165,8 @@ android {
         buildConfigField "int", "TGESHKA_API_ID", tgeshkaSetting("TGESHKA_API_ID", "0")
         buildConfigField "String", "TGESHKA_API_HASH", "\"" + tgeshkaSetting("TGESHKA_API_HASH", "") + "\""
         buildConfigField "String", "TGESHKA_GATEWAY_URL", "\"" + tgeshkaSetting("TGESHKA_GATEWAY_URL", "") + "\""
+        // The spare path through the CDN (https://...); empty turns it off.
+        buildConfigField "String", "TGESHKA_CDN_URL", "\"" + tgeshkaSetting("TGESHKA_CDN_URL", "") + "\""
         buildConfigField "String", "TGESHKA_VERSION", "\"" + tgeshkaSetting("TGESHKA_VERSION", TGESHKA_VERSION) + "\""
 
         externalNativeBuild {

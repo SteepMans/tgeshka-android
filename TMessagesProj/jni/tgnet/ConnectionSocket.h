@@ -19,6 +19,7 @@ class ByteStream;
 class EventObject;
 class ByteArray;
 class GatewaySession;
+class Timer;
 
 class ConnectionSocket {
 
@@ -84,10 +85,16 @@ private:
     uint8_t proxyAuthState;
 
     GatewaySession *gateway = nullptr;
+    // TGeshka: the DC address hint of the gateway connection and the timer that moves a
+    // WebSocket that does not open to the CDN (ConnectionSocketGateway.cpp).
+    std::string gatewayTarget;
+    Timer *gatewayFallbackTimer = nullptr;
     void openGatewayConnection(std::string address, uint16_t port, bool ipv6);
     void onGatewayEvent(uint32_t events);
     bool gatewayPump();
     void gatewayFailed(int32_t error);
+    bool gatewayFallBack(const char *why);
+    void openGatewayCdn(const char *why);
 
     int32_t checkSocketError(int32_t *error);
     void closeSocket(int32_t reason, int32_t error);

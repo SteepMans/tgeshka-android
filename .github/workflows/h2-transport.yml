@@ -1,0 +1,54 @@
+name: HTTP transport
+
+# The spare path through the CDN (docs/tg-protocol-h2.md) in plain Java: unit tests of the session against a
+# simulated gateway, and a compile of the OkHttp layer with the e2e harness (Tools/tgeshka/h2).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: h2-transport-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Unit tests
+        run: |
+          W=TMessagesProj/src/main/java/org/telegram/tgeshka
+          out=$(mktemp -d)
+          javac -encoding UTF-8 --release 8 -Xlint:all -d "$out" \
+            $W/TGeshkaH2Wire.java $W/TGeshkaH2Session.java Tools/tgeshka/h2/TGeshkaH2Test.java
+          java -Xmx512m -cp "$out" TGeshkaH2Test
+
+      - name: OkHttp layer and e2e harness
+        run: |
+          W=TMessagesProj/src/main/java/org/telegram/tgeshka
+          jars=$(mktemp -d)
+          for jar in com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar \
+                     com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar \
+                     org/jetbrains/kotlin/kotlin-stdlib/1.9.10/kotlin-stdlib-1.9.10.jar; do
+            curl -sfSL --retry 3 -o "$jars/$(basename "$jar")" "https://repo1.maven.org/maven2/$jar"
+          done
+          out=$(mktemp -d)
+          javac -encoding UTF-8 --release 8 -Xlint:all -cp "$jars/*" -d "$out" \
+            $W/TGeshkaH2Wire.java $W/TGeshkaH2Session.java $W/TGeshkaH2OkHttp.java Tools/tgeshka/h2/TGeshkaH2E2e.java
+          java -cp "$out:$jars/*" TGeshkaH2E2e | grep -q usage

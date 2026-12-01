@@ -6,6 +6,7 @@
 #include "Gateway.h"
 
 #include <dirent.h>
+#include <time.h>
 #include <cstring>
 #include <algorithm>
 #include <openssl/base64.h>
@@ -140,9 +141,12 @@ std::atomic<int64_t> Gateway::bytesSent(0);
 std::atomic<int64_t> Gateway::bytesReceived(0);
 std::atomic<int32_t> Gateway::lastConnectMillis(0);
 std::atomic<int32_t> Gateway::lastErrorCode(0);
+std::atomic<bool> Gateway::cdnConfigured(false);
+std::atomic<bool> Gateway::cdnRoute(false);
 
 void Gateway::setConfig(GatewayConfig value) {
     std::lock_guard<std::mutex> lock(mutex);
+    cdnConfigured = value.cdn;
     config = std::move(value);
     rejectedUntil = 0;
     lastErrorCode = 0;
@@ -161,6 +165,25 @@ bool Gateway::isRejected(int64_t nowMillis) {
 void Gateway::markRejected(int64_t nowMillis) {
     std::lock_guard<std::mutex> lock(mutex);
     rejectedUntil = nowMillis + kRejectedPause;
+}
+
+void Gateway::markRejectedNow() {
+    // The clock of ConnectionsManager::getCurrentTimeMonotonicMillis.
+    struct timespec now;
+    clock_gettime(CLOCK_BOOTTIME, &now);
+    markRejected((int64_t) now.tv_sec * 1000 + (int64_t) now.tv_nsec / 1000000);
+}
+
+void Gateway::setCdnRoute(bool value) {
+    cdnRoute = value;
+}
+
+bool Gateway::useCdn() {
+    return cdnConfigured && cdnRoute;
+}
+
+bool Gateway::cdnAvailable() {
+    return cdnConfigured;
 }
 
 void Gateway::reportError(int32_t instanceNum, int32_t code, const std::string &reason) {

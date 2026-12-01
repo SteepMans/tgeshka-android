@@ -6,6 +6,12 @@
  * WebSocket over TLS to the gateway (protocol v1). Inside the WebSocket go
  * exactly the bytes tgnet would send to the DC over TCP: the 64 byte
  * obfuscated2 init and the encrypted abridged stream.
+ *
+ * When the WebSocket does not open (in a zone of mobile white lists the SYN to
+ * the gateway is simply lost) and the build has a CDN entry, the connection
+ * goes through the CDN over the HTTP transport (docs/tg-protocol-h2.md): tgnet
+ * keeps one end of a socket pair as a plain connection, the other end goes to
+ * Java (TGeshkaCdn), which carries the same bytes over HTTP/2.
  */
 
 #ifndef TGNET_GATEWAY_H
@@ -32,12 +38,23 @@ enum GatewayErrorCode {
     GatewayErrorDcUnreachable = 4504,
 };
 
+// Events of the direct entry reported to Java (TGeshkaCdn), which keeps the route.
+enum GatewayRouteEvent {
+    GatewayRouteDirectOpened = 0,
+    GatewayRouteDirectFailed = 1,
+};
+
+// How long the WebSocket may take to open before the connection goes through the CDN.
+constexpr uint32_t kGatewayCdnFallbackMillis = 4000;
+
 struct GatewayConfig {
     std::string host;
     uint16_t port = 443;
     std::string path = "/v1/stream";
     std::string token;
     std::string client;
+    // The build has a CDN entry to the same gateway (HTTP transport, Java side).
+    bool cdn = false;
 
     bool valid() const {
         return !host.empty() && port != 0 && !token.empty();
@@ -54,6 +71,13 @@ public:
     // hammering the gateway. Cleared by setConfig().
     static bool isRejected(int64_t nowMillis);
     static void markRejected(int64_t nowMillis);
+    // The same, from any thread (the CDN path in Java got 404 or END 4401).
+    static void markRejectedNow();
+
+    // New connections go through the CDN right away: it is the route that worked last.
+    static void setCdnRoute(bool value);
+    static bool useCdn();
+    static bool cdnAvailable();
 
     static void reportError(int32_t instanceNum, int32_t code, const std::string &reason);
 
@@ -67,6 +91,8 @@ private:
     static std::mutex mutex;
     static GatewayConfig config;
     static int64_t rejectedUntil;
+    static std::atomic<bool> cdnConfigured;
+    static std::atomic<bool> cdnRoute;
 };
 
 enum GatewayState {
