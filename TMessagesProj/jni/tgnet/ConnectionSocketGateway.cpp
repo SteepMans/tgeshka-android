@@ -5,9 +5,16 @@
  * ConnectionSocket over the gateway: TCP to the gateway, TLS with system
  * roots and SNI, WebSocket upgrade, then the MTProto transport stream inside
  * binary WebSocket messages.
+ *
+ * When the build has a CDN entry, a WebSocket that does not open in 4 s (or
+ * fails before it opens) is replaced by the CDN path: one end of a socket pair
+ * stays here as a plain connection, the other goes to Java (TGeshkaCdn), which
+ * carries the same bytes over the HTTP transport. Java keeps the route; while
+ * it says CDN, new connections go there right away.
  */
 
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <sys/epoll.h>
@@ -20,6 +27,7 @@
 #include "NativeByteBuffer.h"
 #include "FileLog.h"
 #include "Gateway.h"
+#include "Timer.h"
 
 #ifndef EPOLLRDHUP
 #define EPOLLRDHUP 0x2000
@@ -52,11 +60,26 @@ void ConnectionSocket::openGatewayConnection(std::string address, uint16_t port,
     if (!ipv6 && !address.empty() && port != 0) {
         target = address + ":" + std::to_string(port);
     }
+    gatewayTarget = target;
+    if (Gateway::useCdn()) {
+        openGatewayCdn("route");
+        return;
+    }
     gateway = new GatewaySession(config, target, now);
     if ((socketFd = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
         if (LOGS_ENABLED) DEBUG_E("connection(%p) can't create gateway socket", this);
         closeSocket(1, -1);
         return;
+    }
+    if (Gateway::cdnAvailable()) {
+        if (gatewayFallbackTimer == nullptr) {
+            gatewayFallbackTimer = new Timer(instanceNum, [this] {
+                gatewayFallBack("no answer in 4 s");
+            });
+        }
+        gatewayFallbackTimer->stop();
+        gatewayFallbackTimer->setTimeout(kGatewayCdnFallbackMillis, false);
+        gatewayFallbackTimer->start();
     }
     socketAddress.sin_family = AF_INET;
     socketAddress.sin_port = htons(config.port);
@@ -69,7 +92,82 @@ void ConnectionSocket::openGatewayConnection(std::string address, uint16_t port,
     openConnectionInternal(false);
 }
 
+bool ConnectionSocket::gatewayFallBack(const char *why) {
+    if (gateway == nullptr || gateway->state >= GatewayStateOpen || !Gateway::cdnAvailable()) {
+        return false;
+    }
+    // The gateway itself refused (unknown token, connection limit): the CDN leads to the same gateway.
+    // Other answers before the upgrade (5xx, a page of a filter) do not.
+    if (gateway->errorCode == GatewayErrorRejected && (gateway->errorReason == "http 404" || gateway->errorReason == "http 429")) {
+        return false;
+    }
+    ConnectionsManager &manager = ConnectionsManager::getInstance(instanceNum);
+    if (Gateway::isRejected(manager.getCurrentTimeMonotonicMillis())) {
+        return false;
+    }
+    if (gatewayFallbackTimer != nullptr) {
+        gatewayFallbackTimer->stop();
+    }
+    if (LOGS_ENABLED) DEBUG_D("connection(%p) gateway WebSocket did not open (%s), switching to the CDN", this, why);
+    if (socketFd >= 0) {
+        epoll_ctl(manager.epolFd, EPOLL_CTL_DEL, socketFd, nullptr);
+        close(socketFd);
+        socketFd = -1;
+    }
+    waitingForHostResolve = "";
+    adjustWriteOpAfterResolve = false;
+    delete gateway;
+    gateway = nullptr;
+    if (manager.delegate != nullptr) {
+        manager.delegate->onGatewayRoute(instanceNum, GatewayRouteDirectFailed);
+    }
+    openGatewayCdn(why);
+    return true;
+}
+
+void ConnectionSocket::openGatewayCdn(const char *why) {
+    ConnectionsManager &manager = ConnectionsManager::getInstance(instanceNum);
+    proxyAuthState = 0;
+    tlsState = 0;
+    onConnectedSent = false;
+    lastEventTime = manager.getCurrentTimeMonotonicMillis();
+    int fds[2];
+    if (manager.delegate == nullptr || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0) {
+        if (LOGS_ENABLED) DEBUG_E("connection(%p) can't create a socket pair for the CDN", this);
+        closeSocket(1, -1);
+        return;
+    }
+    int size = 512 * 1024;
+    for (int fd : fds) {
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof(int));
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(int));
+    }
+    if (fcntl(fds[0], F_SETFL, O_NONBLOCK) == -1) {
+        close(fds[0]);
+        close(fds[1]);
+        closeSocket(1, -1);
+        return;
+    }
+    socketFd = fds[0];
+    if (LOGS_ENABLED) DEBUG_D("connection(%p) connecting via CDN (%s), dc address %s", this, why, gatewayTarget.empty() ? "-" : gatewayTarget.c_str());
+    // On success Java owns the other end and closes it when the HTTP session ends.
+    if (!manager.delegate->openGatewayCdn(instanceNum, fds[1], gatewayTarget)) {
+        close(fds[1]);
+        closeSocket(1, -1);
+        return;
+    }
+    eventMask.events = EPOLLOUT | EPOLLIN | EPOLLRDHUP | EPOLLERR | EPOLLET;
+    eventMask.data.ptr = eventObject;
+    if (epoll_ctl(manager.epolFd, EPOLL_CTL_ADD, socketFd, &eventMask) != 0) {
+        if (LOGS_ENABLED) DEBUG_E("connection(%p) epoll_ctl, adding CDN socket failed", this);
+        closeSocket(1, -1);
+    }
+}
+
 void ConnectionSocket::gatewayFailed(int32_t error) {
+    if (gatewayFallBack("error")) {
+        return;
+    }
     if (gateway != nullptr && gateway->errorCode != 0) {
         int32_t code = gateway->errorCode;
         if (gateway->state == GatewayStateClosed || gateway->state == GatewayStateOpen) {
@@ -135,6 +233,12 @@ bool ConnectionSocket::gatewayPump() {
         Gateway::lastConnectMillis = elapsed;
         Gateway::openConnections++;
         if (LOGS_ENABLED) DEBUG_D("connection(%p) gateway WebSocket opened in %d ms", this, elapsed);
+        if (gatewayFallbackTimer != nullptr) {
+            gatewayFallbackTimer->stop();
+        }
+        if (Gateway::cdnAvailable() && manager.delegate != nullptr) {
+            manager.delegate->onGatewayRoute(instanceNum, GatewayRouteDirectOpened);
+        }
         lastEventTime = now;
         onConnectedSent = true;
         onConnected();

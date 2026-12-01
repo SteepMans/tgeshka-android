@@ -36,7 +36,8 @@ import javax.net.ssl.HttpsURLConnection;
 /**
  * Gateway settings and state. All connections of tgnet go through the
  * gateway (SteepMans/api-gateway, docs/tg-protocol-v1.md): a WebSocket over
- * TLS per DC connection, the token in the Authorization header.
+ * TLS per DC connection, the token in the Authorization header. When the
+ * WebSocket does not open, through the CDN over HTTP (TGeshkaCdn).
  */
 public class TGeshkaGateway {
 
@@ -49,6 +50,8 @@ public class TGeshkaGateway {
     public static final int ERROR_TLS = 3;
     public static final int ERROR_RESOLVE = 4;
     public static final int ERROR_PROTOCOL = 5;
+    /** The spare path through the CDN did not work (TGeshkaCdn). */
+    public static final int ERROR_CDN = 6;
     public static final int ERROR_TOKEN_REVOKED = 4401;
     public static final int ERROR_LIMIT = 4429;
     public static final int ERROR_LEGS_DOWN = 4502;
@@ -183,7 +186,8 @@ public class TGeshkaGateway {
             FileLog.e(e);
         }
         String token = getToken();
-        ConnectionsManager.native_setGatewayConfig(host, port, path, isValidToken(token) ? token : "", clientName());
+        TGeshkaCdn.configure();
+        ConnectionsManager.native_setGatewayConfig(host, port, path, isValidToken(token) ? token : "", clientName(), TGeshkaCdn.isAvailable());
     }
 
     public static void markInitialized(int account) {
@@ -243,8 +247,7 @@ public class TGeshkaGateway {
         return lastInfo;
     }
 
-    /** {open connections, bytes sent, bytes received, last connect ms, last error code} */
-    public static long[] getStats() {
+    private static long[] nativeStats() {
         try {
             long[] stats = ConnectionsManager.native_getGatewayStats();
             if (stats != null && stats.length >= 5) {
@@ -254,6 +257,40 @@ public class TGeshkaGateway {
             FileLog.e(e);
         }
         return new long[5];
+    }
+
+    /** {open connections, bytes sent, bytes received, last connect ms, last error code}: direct and through the CDN. */
+    public static long[] getStats() {
+        long[] stats = nativeStats();
+        long[] cdn = TGeshkaCdn.stats();
+        stats[0] += cdn[0];
+        stats[1] += cdn[1];
+        stats[2] += cdn[2];
+        if (TGeshkaCdn.isRouteCdn() && cdn[3] > 0) {
+            stats[3] = cdn[3];
+        }
+        return stats;
+    }
+
+    /** How the connections go now: directly, through the CDN or both. */
+    public static String routeText() {
+        long direct = nativeStats()[0];
+        int cdn = TGeshkaCdn.openSessions();
+        if (cdn > 0 && direct > 0) {
+            return str(R.string.TGeshkaRouteBoth);
+        }
+        if (cdn > 0 || (direct == 0 && TGeshkaCdn.isRouteCdn())) {
+            return str(R.string.TGeshkaRouteCdn);
+        }
+        return str(R.string.TGeshkaRouteDirect);
+    }
+
+    private static final Runnable notifyRunnable = TGeshkaGateway::notifyListeners;
+
+    /** From any thread: the settings screen shows the new state (several changes at once redraw it once). */
+    static void postChanged() {
+        AndroidUtilities.cancelRunOnUIThread(notifyRunnable);
+        AndroidUtilities.runOnUIThread(notifyRunnable, 300);
     }
 
     public static String errorText(int code) {
@@ -274,6 +311,8 @@ public class TGeshkaGateway {
                 return str(R.string.TGeshkaErrorLegsDown);
             case ERROR_DC_UNREACHABLE:
                 return str(R.string.TGeshkaErrorDcUnreachable);
+            case ERROR_CDN:
+                return str(R.string.TGeshkaErrorCdn);
             default:
                 return str(R.string.TGeshkaErrorOther) + " (" + code + ")";
         }

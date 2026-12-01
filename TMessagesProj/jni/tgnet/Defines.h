@@ -158,6 +158,10 @@ typedef struct ConnectiosManagerDelegate {
     virtual void onIntegrityCheckClassic(int32_t instanceNum, int32_t requestToken, std::string project, std::string nonce) = 0;
     virtual void onCaptchaCheck(int32_t instanceNum, int32_t requestToken, int32_t generation, std::string action, std::string key_id) = 0;
     virtual void onGatewayError(int32_t instanceNum, int32_t code, std::string reason) = 0;
+    // TGeshka: events of the direct entry (Gateway.h, GatewayRouteEvent) and the CDN path:
+    // Java takes the fd (one end of a socket pair) and returns true, or false and the fd stays here.
+    virtual void onGatewayRoute(int32_t instanceNum, int32_t event) = 0;
+    virtual bool openGatewayCdn(int32_t instanceNum, int32_t fd, std::string hint) = 0;
 } ConnectiosManagerDelegate;
 
 typedef struct HandshakeDelegate {

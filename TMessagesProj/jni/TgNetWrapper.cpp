@@ -42,6 +42,8 @@ jmethodID jclass_ConnectionsManager_onPremiumFloodWait;
 jmethodID jclass_ConnectionsManager_onIntegrityCheckClassic;
 jmethodID jclass_ConnectionsManager_onCaptchaCheck;
 jmethodID jclass_ConnectionsManager_onGatewayError;
+jmethodID jclass_ConnectionsManager_onGatewayRoute;
+jmethodID jclass_ConnectionsManager_openGatewayCdn;
 
 bool check_utf8(const char *data, size_t len);
 
@@ -419,6 +421,22 @@ class Delegate : public ConnectiosManagerDelegate {
         jniEnv[instanceNum]->DeleteLocalRef(reasonStr);
     }
 
+    void onGatewayRoute(int32_t instanceNum, int32_t event) {
+        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onGatewayRoute, instanceNum, event);
+    }
+
+    bool openGatewayCdn(int32_t instanceNum, int32_t fd, std::string hint) {
+        JNIEnv *env = jniEnv[instanceNum];
+        jstring hintStr = env->NewStringUTF(hint.c_str());
+        jboolean taken = env->CallStaticBooleanMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_openGatewayCdn, instanceNum, fd, hintStr);
+        env->DeleteLocalRef(hintStr);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return false;
+        }
+        return taken == JNI_TRUE;
+    }
+
 };
 
 static std::string jstringToString(JNIEnv *env, jstring value) {
@@ -433,14 +451,23 @@ static std::string jstringToString(JNIEnv *env, jstring value) {
     return result;
 }
 
-void setGatewayConfig(JNIEnv *env, jclass c, jstring host, jint port, jstring path, jstring token, jstring client) {
+void setGatewayConfig(JNIEnv *env, jclass c, jstring host, jint port, jstring path, jstring token, jstring client, jboolean cdn) {
     GatewayConfig config;
+    config.cdn = cdn == JNI_TRUE;
     config.host = jstringToString(env, host);
     config.port = (uint16_t) port;
     config.path = jstringToString(env, path);
     config.token = jstringToString(env, token);
     config.client = jstringToString(env, client);
     Gateway::setConfig(config);
+}
+
+void setGatewayRoute(JNIEnv *env, jclass c, jboolean cdn) {
+    Gateway::setCdnRoute(cdn == JNI_TRUE);
+}
+
+void gatewayRejected(JNIEnv *env, jclass c) {
+    Gateway::markRejectedNow();
 }
 
 void applyGatewayConfig(JNIEnv *env, jclass c, jint instanceNum) {
@@ -622,7 +649,9 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
         {"native_receivedIntegrityCheckClassic", "(IILjava/lang/String;Ljava/lang/String;)V", (void *) receivedIntegrityCheckClassic},
         {"native_receivedCaptchaResult", "(IIILjava/lang/String;)V", (void *) receivedCaptchaResult},
         {"native_isGoodPrime", "([BI)Z", (void *) isGoodPrime},
-        {"native_setGatewayConfig", "(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", (void *) setGatewayConfig},
+        {"native_setGatewayConfig", "(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V", (void *) setGatewayConfig},
+        {"native_setGatewayRoute", "(Z)V", (void *) setGatewayRoute},
+        {"native_gatewayRejected", "()V", (void *) gatewayRejected},
         {"native_applyGatewayConfig", "(I)V", (void *) applyGatewayConfig},
         {"native_getGatewayStats", "()[J", (void *) getGatewayStats},
         {"native_verifyEd25519", "([B[B[B)Z", (void *) verifyEd25519},
@@ -760,6 +789,14 @@ extern "C" int registerNativeTgNetFunctions(JavaVM *vm, JNIEnv *env) {
     }
     jclass_ConnectionsManager_onGatewayError = env->GetStaticMethodID(jclass_ConnectionsManager, "onGatewayError", "(IILjava/lang/String;)V");
     if (jclass_ConnectionsManager_onGatewayError == 0) {
+        return JNI_FALSE;
+    }
+    jclass_ConnectionsManager_onGatewayRoute = env->GetStaticMethodID(jclass_ConnectionsManager, "onGatewayRoute", "(II)V");
+    if (jclass_ConnectionsManager_onGatewayRoute == 0) {
+        return JNI_FALSE;
+    }
+    jclass_ConnectionsManager_openGatewayCdn = env->GetStaticMethodID(jclass_ConnectionsManager, "openGatewayCdn", "(IILjava/lang/String;)Z");
+    if (jclass_ConnectionsManager_openGatewayCdn == 0) {
         return JNI_FALSE;
     }
 

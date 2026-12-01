@@ -273,6 +273,11 @@
     <string name="TGeshkaErrorDcUnreachable">Сервер Telegram недоступен через шлюз</string>
     <string name="TGeshkaErrorNetwork">Нет связи со шлюзом</string>
     <string name="TGeshkaErrorOther">Ошибка шлюза</string>
+    <string name="TGeshkaErrorCdn">Запасной путь через CDN не работает</string>
+    <string name="TGeshkaRoute">Соединение</string>
+    <string name="TGeshkaRouteDirect">напрямую</string>
+    <string name="TGeshkaRouteCdn">через CDN</string>
+    <string name="TGeshkaRouteBoth">напрямую и через CDN</string>
     <string name="TGeshkaLinkInvalid">Ссылка TGeshka не распознана</string>
     <string name="TGeshkaLinkApplied">Настройки шлюза применены</string>
     <string name="TGeshkaSettings">TGeshka</string>

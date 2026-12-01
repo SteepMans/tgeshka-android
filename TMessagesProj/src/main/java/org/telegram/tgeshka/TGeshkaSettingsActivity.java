@@ -64,6 +64,7 @@ public class TGeshkaSettingsActivity extends UniversalFragment implements TGeshk
     private static final int ID_WHATS_NEW = 17;
     private static final int ID_SHOW_MEMBER = 18;
     private static final int ID_LINKS = 19;
+    private static final int ID_ROUTE = 20;
 
     private boolean paused = true;
     private boolean checking;
@@ -140,6 +141,9 @@ public class TGeshkaSettingsActivity extends UniversalFragment implements TGeshk
 
         items.add(UItem.asHeader(getString(R.string.TGeshkaStatusHeader)));
         items.add(UItem.asButton(ID_STATUS, getString(R.string.TGeshkaStatus), statusText(hasToken)));
+        if (hasToken) {
+            items.add(UItem.asButton(ID_ROUTE, getString(R.string.TGeshkaRoute), TGeshkaGateway.routeText()));
+        }
         if (info != null && info.ok) {
             items.add(UItem.asButton(ID_RTT, getString(R.string.TGeshkaRtt), LocaleController.formatString(R.string.TGeshkaRttValue, (int) info.rttMillis)));
             items.add(UItem.asButton(ID_CONNECTIONS, getString(R.string.TGeshkaConnections),
@@ -265,6 +269,7 @@ public class TGeshkaSettingsActivity extends UniversalFragment implements TGeshk
                 break;
             }
             case ID_RECONNECT:
+                TGeshkaCdn.resetRoute();
                 TGeshkaGateway.applyToNative();
                 TGeshkaGateway.reconnect();
                 Toast.makeText(getParentActivity(), getString(R.string.TGeshkaReconnectDone), Toast.LENGTH_SHORT).show();

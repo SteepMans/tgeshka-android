@@ -143,6 +143,7 @@ jobs:
           TGESHKA_API_ID: ${{ secrets.TGESHKA_API_ID }}
           TGESHKA_API_HASH: ${{ secrets.TGESHKA_API_HASH }}
           TGESHKA_GATEWAY_URL: ${{ secrets.TGESHKA_GATEWAY_URL }}
+          TGESHKA_CDN_URL: ${{ secrets.TGESHKA_CDN_URL }}
           TGESHKA_KEYSTORE_PASSWORD: ${{ secrets.TGESHKA_KEYSTORE_PASSWORD }}
           PREBUILT: ${{ steps.so.outputs.cache-hit == 'true' && format('-PtgeshkaPrebuiltNative={0}/native-prebuilt', github.workspace) || '' }}
         run: |
@@ -209,6 +210,7 @@ jobs:
         env:
           TGESHKA_TEST_TOKEN: ${{ secrets.TGESHKA_TEST_TOKEN }}
           TGESHKA_GATEWAY_URL: ${{ secrets.TGESHKA_GATEWAY_URL }}
+          TGESHKA_CDN_URL: ${{ secrets.TGESHKA_CDN_URL }}
         with:
           api-level: 34
           target: google_apis

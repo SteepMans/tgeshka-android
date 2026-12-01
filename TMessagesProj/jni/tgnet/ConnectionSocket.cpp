@@ -68,6 +68,10 @@ ConnectionSocket::~ConnectionSocket() {
         delete gateway;
         gateway = nullptr;
     }
+    if (gatewayFallbackTimer != nullptr) {
+        delete gatewayFallbackTimer;
+        gatewayFallbackTimer = nullptr;
+    }
 }
 
 void ConnectionSocket::openConnection(std::string address, uint16_t port, std::string secret, bool ipv6, int32_t networkType) {
@@ -268,6 +272,14 @@ int32_t ConnectionSocket::checkSocketError(int32_t *error) {
 }
 
 void ConnectionSocket::closeSocket(int32_t reason, int32_t error) {
+    // TGeshka: a gateway WebSocket that fails before it opens goes through the CDN instead,
+    // with the bytes tgnet has already written.
+    if ((reason == 1 || reason == 2) && gatewayFallBack(reason == 2 ? "timeout" : "error")) {
+        return;
+    }
+    if (gatewayFallbackTimer != nullptr) {
+        gatewayFallbackTimer->stop();
+    }
     lastEventTime = ConnectionsManager::getInstance(instanceNum).getCurrentTimeMonotonicMillis();
     ConnectionsManager::getInstance(instanceNum).detachConnection(this);
     if (gateway != nullptr && socketFd >= 0 && reason == 0 && gateway->state == GatewayStateOpen) {
@@ -661,7 +673,8 @@ void ConnectionSocket::onEvent(uint32_t events) {
                             adjustWriteOp();
                         }
                     } else {
-                        if ((sentLength = send(socketFd, buffer->bytes(), remaining, 0)) < 0) {
+                        // TGeshka: here only the CDN socket pair, whose other end Java may close at any moment.
+                        if ((sentLength = send(socketFd, buffer->bytes(), remaining, MSG_NOSIGNAL)) < 0) {
                             if (LOGS_ENABLED) DEBUG_D("connection(%p) send failed", this);
                             closeSocket(1, -1);
                             return;

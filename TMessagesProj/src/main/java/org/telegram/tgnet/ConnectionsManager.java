@@ -1603,7 +1603,24 @@ public class ConnectionsManager extends BaseController {
         org.telegram.tgeshka.TGeshkaGateway.onNativeError(code, reason);
     }
 
-    public static native void native_setGatewayConfig(String host, int port, String path, String token, String client);
+    @Keep
+    public static void onGatewayRoute(final int currentAccount, final int event) {
+        org.telegram.tgeshka.TGeshkaCdn.onRoute(currentAccount, event);
+    }
+
+    @Keep
+    public static boolean openGatewayCdn(final int currentAccount, final int fd, final String hint) {
+        try {
+            return org.telegram.tgeshka.TGeshkaCdn.open(currentAccount, fd, hint);
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
+    public static native void native_setGatewayConfig(String host, int port, String path, String token, String client, boolean cdn);
+    public static native void native_setGatewayRoute(boolean cdn);
+    public static native void native_gatewayRejected();
     public static native void native_applyGatewayConfig(int currentAccount);
     public static native long[] native_getGatewayStats();
     public static native boolean native_verifyEd25519(byte[] signature, byte[] message, byte[] publicKey);
