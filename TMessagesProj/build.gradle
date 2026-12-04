@@ -134,7 +134,7 @@ android {
     // TGeshka: CI reuses the native libraries of an earlier build when jni/ did not
     // change, -PtgeshkaPrebuiltNative=<dir with <abi>/*.so>, and skips CMake.
     if (project.hasProperty("tgeshkaPrebuiltNative")) {
-        sourceSets.main.jniLibs.srcDirs += [project.property("tgeshkaPrebuiltNative")]
+        sourceSets.main.jniLibs.srcDir(project.property("tgeshkaPrebuiltNative"))
     } else {
         externalNativeBuild {
             cmake {
