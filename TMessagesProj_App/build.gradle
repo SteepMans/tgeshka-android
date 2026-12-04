@@ -1,6 +1,12 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.telegram.build-app-plugin'
 
+// TGeshka: own version. versionCode = Telegram build * 100000 + TGeshka x.y.z,
+// so an update of either one is an update for Android.
+def tgeshkaVersion = (System.getenv("TGESHKA_VERSION") ?: TGESHKA_VERSION).trim()
+def tgeshkaParts = tgeshkaVersion.tokenize('.').collect { it.toInteger() }
+def tgeshkaCode = Integer.parseInt(APP_VERSION_CODE) * 100000 + tgeshkaParts[0] * 10000 + tgeshkaParts[1] * 100 + tgeshkaParts[2]
+
 repositories {
     mavenCentral()
     google()
@@ -22,21 +28,19 @@ dependencies {
 }
 
 android {
-    compileSdkVersion 36
+    compileSdk 36
     buildToolsVersion '36.0.0'
 
     defaultConfig.applicationId = APP_PACKAGE
 
 
-    lintOptions {
-        disable 'MissingTranslation'
-        disable 'ExtraTranslation'
-        disable 'BlockedPrivateApi'
+    lint {
+        disable += ['MissingTranslation', 'ExtraTranslation', 'BlockedPrivateApi']
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
 
         coreLibraryDesugaringEnabled true
     }
@@ -71,7 +75,7 @@ android {
         }
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
             useLegacyPackaging = true
         }
@@ -126,15 +130,12 @@ android {
         manifest.srcFile '../TMessagesProj/config/release/AndroidManifest.xml'
     }
 
-    flavorDimensions "minApi"
+    flavorDimensions = ["minApi"]
 
     productFlavors {
         bundleAfat {
             ndk {
                 abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
-            }
-            ext {
-                abiVersionCode = 1
             }
             buildConfigField "boolean", "BUNDLE", "true"
         }
@@ -156,39 +157,16 @@ android {
             sourceSets.standalone {
                 manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'
             }
-            ext {
-                abiVersionCode = 9
-            }
             buildConfigField "boolean", "BUNDLE", "false"
         }
     }
 
     defaultConfig.versionCode = Integer.parseInt(APP_VERSION_CODE)
 
-    // TGeshka: own version. versionCode = Telegram build * 100000 + TGeshka x.y.z,
-    // so an update of either one is an update for Android.
-    def tgeshkaVersion = (System.getenv("TGESHKA_VERSION") ?: TGESHKA_VERSION).trim()
-    def tgeshkaParts = tgeshkaVersion.tokenize('.').collect { it.toInteger() }
-    def tgeshkaCode = Integer.parseInt(APP_VERSION_CODE) * 100000 + tgeshkaParts[0] * 10000 + tgeshkaParts[1] * 100 + tgeshkaParts[2]
-    defaultConfig.versionName = tgeshkaVersion + " (Telegram " + APP_VERSION_NAME + ")"
-
-    applicationVariants.all { variant ->
-        variant.outputs.all { output ->
-            outputFileName = "app.apk"
-            output.versionCodeOverride = tgeshkaCode
-        }
-    }
-
-    variantFilter { variant ->
-        def names = variant.flavors*.name
-        if (variant.buildType.name != "release" && !names.contains("afat")) {
-            setIgnore(true)
-        }
-    }
-
     defaultConfig {
-        minSdkVersion 23
-        targetSdkVersion 36
+        minSdk 23
+        targetSdk 36
+        versionName tgeshkaVersion + " (Telegram " + APP_VERSION_NAME + ")"
         ndkVersion "27.2.12479018"
 
         multiDexEnabled true
@@ -209,8 +187,21 @@ android {
     }
     namespace 'org.telegram.messenger.regular'
 
-    lintOptions {
-        checkReleaseBuilds false
+    lint {
+        checkReleaseBuilds = false
     }
 }
 
+// Version code digit by flavor and the variant filter are in TelegramBuildAppPlugin.
+telegramApp {
+    apkName = "app.apk"
+}
+
+// TGeshka: own version code, set after TelegramBuildAppPlugin so it wins over the flavor digit.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            output.versionCode.set(tgeshkaCode)
+        }
+    }
+}
